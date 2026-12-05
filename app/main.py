@@ -1,12 +1,13 @@
-from uuid import uuid4
+from uuid import UUID
 
-from fastapi import FastAPI
+from fastapi import Depends, FastAPI, HTTPException
+from sqlalchemy.orm import Session
+
+from app.db.dependencies import get_db
+from app.db.models import Payment
 from app.schemas import PaymentCreate, PaymentResponse
 
 app = FastAPI(title="Agent Reliability Lab")
-
-# Temporary in-memory storage
-payments: dict[str, PaymentResponse] = {}
 
 
 @app.get("/health")
@@ -15,26 +16,38 @@ def health_check():
 
 
 @app.post("/mock/payments", response_model=PaymentResponse)
-def create_payment(payment: PaymentCreate):
-    payment_id = str(uuid4())
-
-    new_payment = PaymentResponse(
-        payment_id=payment_id,
+def create_payment(
+    payment: PaymentCreate,
+    db: Session = Depends(get_db),
+):
+    new_payment = Payment(
         amount_paise=payment.amount_paise,
         status="succeeded",
     )
 
-    payments[payment_id] = new_payment
+    db.add(new_payment)
+    db.commit()
+    db.refresh(new_payment)
 
-    return new_payment
+    return PaymentResponse(
+        payment_id=str(new_payment.payment_id),
+        amount_paise=new_payment.amount_paise,
+        status=new_payment.status,
+    )
 
 
 @app.get("/mock/payments/{payment_id}", response_model=PaymentResponse)
-def get_payment(payment_id: str):
-    payment = payments.get(payment_id)
+def get_payment(
+    payment_id: UUID,
+    db: Session = Depends(get_db),
+):
+    payment = db.get(Payment, payment_id)
 
     if payment is None:
-        from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="Payment not found")
 
-    return payment
+    return PaymentResponse(
+        payment_id=str(payment.payment_id),
+        amount_paise=payment.amount_paise,
+        status=payment.status,
+    )
