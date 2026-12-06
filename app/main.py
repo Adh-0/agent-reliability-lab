@@ -1,3 +1,4 @@
+
 import hashlib
 import json
 import uuid
@@ -10,9 +11,11 @@ from sqlalchemy.dialects.postgresql import insert
 from app.db.dependencies import get_db
 from app.db.models import Payment
 from app.schemas import PaymentCreate, PaymentResponse
+from app.proxy.router import router as proxy_router
 
 
 app = FastAPI(title="Agent Reliability Lab")
+app.include_router(proxy_router)
 
 
 def create_request_hash(payload: PaymentCreate) -> str:
@@ -47,6 +50,18 @@ def create_payment(
         min_length=1,
         max_length=255,
     ),
+    run_id: uuid.UUID | None = Header(
+        default=None,
+        alias="X-Run-ID",
+    ),
+    logical_id: str | None = Header(
+        default=None,
+        alias="X-Logical-Request-ID",
+    ),
+    attempt_id: uuid.UUID | None = Header(
+        default=None,
+        alias="X-Attempt-ID",
+    ),
     db: Session = Depends(get_db),
 ):
     if idempotency_key is not None and not idempotency_key.strip():
@@ -66,6 +81,9 @@ def create_payment(
             request_hash=request_hash,
             amount_paise=payload.amount_paise,
             status="succeeded",
+            run_id=run_id,
+            logical_id=logical_id,
+            attempt_id=attempt_id,
         )
         .on_conflict_do_nothing(
             index_elements=["client_id", "idempotency_key"]
@@ -84,7 +102,6 @@ def create_payment(
             status="succeeded",
         )
 
-    # A matching key already exists. Read the original payment.
     existing_payment = db.execute(
         select(Payment).where(
             Payment.client_id == client_id,
@@ -136,3 +153,4 @@ def get_payment(
         amount_paise=payment.amount_paise,
         status=payment.status,
     )
+    
